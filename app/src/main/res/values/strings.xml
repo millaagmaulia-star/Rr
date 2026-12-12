@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">r-music</string>
+    <string name="hifi_audio_engine">Hi-Fi Audio Engine</string>
+    <string name="dsp_equalizer">DSP Studio &amp; Equalizer</string>
+    <string name="bass_boost">Bass Boost</string>
+    <string name="virtualizer">3D Spatializer</string>
+    <string name="loudness_enhancer">Loudness Enhancer</string>
+    <string name="now_playing">Now Playing</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="next">Next</string>
+    <string name="previous">Previous</string>
+    <string name="youtube_stream">YouTube Music</string>
+    <string name="local_tracks">Local Files</string>
+    <string name="curated_tracks">Hi-Fi Streams</string>
+</resources>

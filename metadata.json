@@ -1,0 +1,6 @@
+{
+  "name": "r-music",
+  "description": "Hi-Fi Music Player with DSP Equalizer, Bass Boost, 3D Spatial Audio, YouTube Player, and Background Media3 Playback.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
