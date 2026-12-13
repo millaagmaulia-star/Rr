@@ -50,7 +50,7 @@ class PlaybackService : MediaSessionService() {
         private val _durationMs = MutableStateFlow(0L)
         val durationMs: StateFlow<Long> = _durationMs.asStateFlow()
 
-        private val _playlist = MutableStateFlow<List<MusicTrack>>(MusicLibrary.SAMPLE_STREAM_TRACKS)
+        private val _playlist = MutableStateFlow<List<MusicTrack>>(MusicLibrary.FEATURED_YOUTUBE_TRACKS)
         val playlist: StateFlow<List<MusicTrack>> = _playlist.asStateFlow()
 
         private val _isShuffle = MutableStateFlow(false)
@@ -66,7 +66,11 @@ class PlaybackService : MediaSessionService() {
         fun startService(context: Context) {
             val intent = Intent(context, PlaybackService::class.java)
             try {
-                context.startService(intent)
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
             } catch (e: Exception) {
                 Log.w("PlaybackService", "Service start warning: ${e.message}")
             }
@@ -77,6 +81,18 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         activeInstance = this
+
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            val channel = android.app.NotificationChannel(
+                "rmusic_playback_channel",
+                "r-music Playback",
+                android.app.NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Controls and media notification for background playback"
+            }
+            val nm = getSystemService(android.content.Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+            nm.createNotificationChannel(channel)
+        }
 
         val player = ExoPlayer.Builder(this)
             .setAudioAttributes(

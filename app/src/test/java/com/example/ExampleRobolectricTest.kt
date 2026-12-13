@@ -26,7 +26,7 @@ class ExampleRobolectricTest {
     assertEquals(true, presets.isNotEmpty())
     val hifiPreset = presets.find { it.name == "Hi-Fi Studio" }
     assertEquals(true, hifiPreset != null)
-    assertEquals(true, MusicLibrary.SAMPLE_STREAM_TRACKS.isNotEmpty())
+    assertEquals(true, MusicLibrary.FEATURED_YOUTUBE_TRACKS.isNotEmpty())
   }
 
   @Test

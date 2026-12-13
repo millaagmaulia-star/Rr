@@ -3,9 +3,7 @@ package com.example
 import android.content.ContentUris
 import android.content.Context
 import android.provider.MediaStore
-import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -39,7 +37,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
@@ -57,7 +54,6 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.SurroundSound
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Waves
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -80,6 +76,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -121,6 +118,7 @@ import com.example.ui.theme.NeonMagenta
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.PlayerConstants
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.AbstractYouTubePlayerListener
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.YouTubePlayerView
@@ -153,6 +151,10 @@ fun HiFiMainScreen(
     var localTracks by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
     val coroutineScope = rememberCoroutineScope()
 
+    // Global YouTube player bridge reference so controls work seamlessly across tabs
+    var globalYouTubePlayer by remember { mutableStateOf<YouTubePlayer?>(null) }
+    var isYouTubePlaying by remember { mutableStateOf(false) }
+
     fun scanLocalMusic() {
         onRequestPermission()
         coroutineScope.launch {
@@ -173,9 +175,17 @@ fun HiFiMainScreen(
                 if (currentTab != MainTab.PLAYER && currentTrack != null) {
                     MiniPlayerBar(
                         track = currentTrack!!,
-                        isPlaying = isPlaying,
+                        isPlaying = if (currentTrack?.source == TrackSource.YOUTUBE) isYouTubePlaying else isPlaying,
                         onTogglePlay = {
-                            PlaybackService.activeInstance?.togglePlayPause()
+                            if (currentTrack?.source == TrackSource.YOUTUBE) {
+                                if (isYouTubePlaying) {
+                                    globalYouTubePlayer?.pause()
+                                } else {
+                                    globalYouTubePlayer?.play()
+                                }
+                            } else {
+                                PlaybackService.activeInstance?.togglePlayPause()
+                            }
                         },
                         onTap = { currentTab = MainTab.PLAYER },
                         modifier = Modifier
@@ -257,7 +267,7 @@ fun HiFiMainScreen(
             when (currentTab) {
                 MainTab.PLAYER -> {
                     PlayerTabContent(
-                        track = currentTrack ?: MusicLibrary.SAMPLE_STREAM_TRACKS.first(),
+                        track = currentTrack ?: MusicLibrary.FEATURED_YOUTUBE_TRACKS.first(),
                         isPlaying = isPlaying,
                         playbackPosition = playbackPosition,
                         duration = duration,
@@ -270,35 +280,35 @@ fun HiFiMainScreen(
                         onSeek = { PlaybackService.activeInstance?.seekTo(it) },
                         onToggleShuffle = { PlaybackService.activeInstance?.toggleShuffle() },
                         onToggleRepeat = { PlaybackService.activeInstance?.toggleRepeatMode() },
-                        onOpenDsp = { currentTab = MainTab.DSP_STUDIO }
+                        onOpenDsp = { currentTab = MainTab.DSP_STUDIO },
+                        onYouTubePlayerReady = { player -> globalYouTubePlayer = player },
+                        onYouTubeStateChanged = { playing -> isYouTubePlaying = playing }
                     )
                 }
                 MainTab.EXPLORE -> {
                     ExploreTabContent(
                         onPlaySearchResult = { searchResult ->
-                            coroutineScope.launch {
-                                Toast.makeText(context, "Extracting Hi-Fi Audio Stream...", Toast.LENGTH_SHORT).show()
-                                val directAudioUrl = YouTubeExtractionService.extractDirectAudioUrl(searchResult.videoId)
-                                val playUrl = directAudioUrl
-                                    ?: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3"
+                            val newTrack = MusicTrack(
+                                id = "yt_${searchResult.videoId}",
+                                title = searchResult.title,
+                                artist = searchResult.channelName,
+                                album = "YouTube Music",
+                                mediaUri = "https://www.youtube.com/watch?v=${searchResult.videoId}",
+                                thumbnailUrl = searchResult.thumbnailUrl,
+                                source = TrackSource.YOUTUBE,
+                                youtubeVideoId = searchResult.videoId,
+                                audioFormat = "YouTube Hi-Res Audio",
+                                bitRate = "384 kbps Opus"
+                            )
 
-                                val newTrack = MusicTrack(
-                                    id = "yt_${searchResult.videoId}",
-                                    title = searchResult.title,
-                                    artist = searchResult.channelName,
-                                    album = "YouTube Hi-Fi Master",
-                                    mediaUri = playUrl,
-                                    thumbnailUrl = searchResult.thumbnailUrl,
-                                    directAudioUrl = directAudioUrl,
-                                    source = TrackSource.YOUTUBE,
-                                    youtubeVideoId = searchResult.videoId,
-                                    audioFormat = if (directAudioUrl != null) "Direct YouTube Stream (Opus)" else "Hi-Fi Studio Stream",
-                                    bitRate = "320 kbps High Fidelity"
-                                )
-
-                                PlaybackService.activeInstance?.playTrack(newTrack)
-                                currentTab = MainTab.PLAYER
+                            // Pause local player if running
+                            if (isPlaying) {
+                                PlaybackService.activeInstance?.togglePlayPause()
                             }
+
+                            PlaybackService.activeInstance?.playTrack(newTrack)
+                            globalYouTubePlayer?.loadVideo(searchResult.videoId, 0f)
+                            currentTab = MainTab.PLAYER
                         }
                     )
                 }
@@ -323,12 +333,21 @@ fun HiFiMainScreen(
                 }
                 MainTab.LIBRARY -> {
                     LibraryTabContent(
-                        curatedTracks = MusicLibrary.SAMPLE_STREAM_TRACKS,
+                        featuredYouTubeTracks = MusicLibrary.FEATURED_YOUTUBE_TRACKS,
                         localTracks = localTracks,
                         currentTrack = currentTrack,
-                        isPlaying = isPlaying,
+                        isPlaying = if (currentTrack?.source == TrackSource.YOUTUBE) isYouTubePlaying else isPlaying,
                         onSelectTrack = { track, list ->
-                            PlaybackService.activeInstance?.setQueue(list, list.indexOf(track))
+                            if (track.source == TrackSource.YOUTUBE) {
+                                if (isPlaying) PlaybackService.activeInstance?.togglePlayPause()
+                                PlaybackService.activeInstance?.setQueue(list, list.indexOf(track))
+                                track.youtubeVideoId?.let { globalYouTubePlayer?.loadVideo(it, 0f) }
+                                currentTab = MainTab.PLAYER
+                            } else {
+                                globalYouTubePlayer?.pause()
+                                PlaybackService.activeInstance?.setQueue(list, list.indexOf(track))
+                                currentTab = MainTab.PLAYER
+                            }
                         },
                         onScanLocal = { scanLocalMusic() }
                     )
@@ -339,8 +358,7 @@ fun HiFiMainScreen(
 }
 
 /**
- * Tab Explore: Connects search bar to searchYouTube(), displays YouTube results
- * with Coil AsyncImage thumbnails, and extracts direct audio URL on click.
+ * Tab Explore: Real-time search across YouTube Music
  */
 @Composable
 fun ExploreTabContent(
@@ -353,7 +371,7 @@ fun ExploreTabContent(
     val coroutineScope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    val initialQueries = listOf("Lofi Girl", "Synthwave 80s", "Cyberpunk", "Chillhop", "Acoustic Hi-Fi", "Sub Bass")
+    val initialQueries = listOf("Lofi Girl", "Synthwave 80s", "Cyberpunk", "Chillhop", "Acoustic Guitar", "Sub Bass")
 
     fun performSearch(query: String) {
         if (query.isBlank()) return
@@ -384,14 +402,13 @@ fun ExploreTabContent(
             color = TextPrimary
         )
         Text(
-            text = "Stream millions of YouTube songs in Hi-Fi audio quality",
+            text = "Search and stream millions of YouTube songs in Hi-Fi quality",
             fontSize = 12.sp,
             color = TextSecondary
         )
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Search Input Bar
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
@@ -425,7 +442,6 @@ fun ExploreTabContent(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Quick Suggestion Chips
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth()
@@ -483,9 +499,6 @@ fun ExploreTabContent(
     }
 }
 
-/**
- * YouTube Result Card with Coil AsyncImage Thumbnail
- */
 @Composable
 fun YouTubeResultCard(
     result: YouTubeSearchResult,
@@ -505,7 +518,6 @@ fun YouTubeResultCard(
                 .padding(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Thumbnail with Coil AsyncImage
             Box(
                 modifier = Modifier
                     .size(width = 100.dp, height = 62.dp)
@@ -590,8 +602,8 @@ fun YouTubeResultCard(
 
 /**
  * Tab Player:
- * - Audio-Only Mode: background ExoPlayer + high-res cover art + Golden Visualizer
- * - Video Mode: synchronized 16:9 frame YouTubePlayerView
+ * Seamless dual-mode player supporting continuous YouTube playback in both
+ * Audio-Only mode (Golden Visualizer) and 16:9 Video mode.
  */
 @Composable
 fun PlayerTabContent(
@@ -609,14 +621,19 @@ fun PlayerTabContent(
     onToggleShuffle: () -> Unit,
     onToggleRepeat: () -> Unit,
     onOpenDsp: () -> Unit,
+    onYouTubePlayerReady: (YouTubePlayer) -> Unit,
+    onYouTubeStateChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var isVideoMode by remember { mutableStateOf(false) }
-    var youTubePlayerRef by remember { mutableStateOf<YouTubePlayer?>(null) }
-    var currentVideoPlaybackSeconds by remember { mutableFloatStateOf(0f) }
+    var activeYouTubePlayer by remember { mutableStateOf<YouTubePlayer?>(null) }
+    var isYtPlaying by remember { mutableStateOf(false) }
+    var ytCurrentSecond by remember { mutableFloatStateOf(0f) }
+    var ytDurationSecond by remember { mutableFloatStateOf(0f) }
+    var lastLoadedVideoId by remember { mutableStateOf<String?>(null) }
+
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    // Vinyl rotation animation
     val infiniteTransition = rememberInfiniteTransition(label = "vinyl_spin")
     val rotation by infiniteTransition.animateFloat(
         initialValue = 0f,
@@ -628,6 +645,8 @@ fun PlayerTabContent(
         label = "rotation"
     )
 
+    val currentPlaying = if (track.source == TrackSource.YOUTUBE) isYtPlaying else isPlaying
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -635,7 +654,7 @@ fun PlayerTabContent(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // App Header & Mode Selector (Audio-Only vs Video)
+        // App Header & Mode Switcher
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -673,8 +692,7 @@ fun PlayerTabContent(
                 )
             }
 
-            // Mode Switcher Pill: Audio vs Video
-            if (track.youtubeVideoId != null) {
+            if (track.source == TrackSource.YOUTUBE && track.youtubeVideoId != null) {
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(20.dp))
@@ -686,24 +704,24 @@ fun PlayerTabContent(
                         modifier = Modifier
                             .clip(RoundedCornerShape(16.dp))
                             .background(if (!isVideoMode) AmberGold else Color.Transparent)
-                            .clickable {
-                                if (isVideoMode) {
-                                    // Synchronize back from Video to Audio
-                                    val syncedMs = (currentVideoPlaybackSeconds * 1000f).toLong()
-                                    youTubePlayerRef?.pause()
-                                    isVideoMode = false
-                                    onSeek(syncedMs)
-                                    if (!isPlaying) onTogglePlay()
-                                }
-                            }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .clickable { isVideoMode = false }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Headphones,
-                            contentDescription = "Audio Mode",
-                            tint = if (!isVideoMode) Color.Black else TextSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Headphones,
+                                contentDescription = "Audio Mode",
+                                tint = if (!isVideoMode) Color.Black else TextSecondary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Audio",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (!isVideoMode) Color.Black else TextSecondary
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.width(4.dp))
@@ -712,24 +730,24 @@ fun PlayerTabContent(
                         modifier = Modifier
                             .clip(RoundedCornerShape(16.dp))
                             .background(if (isVideoMode) AmberGold else Color.Transparent)
-                            .clickable {
-                                if (!isVideoMode) {
-                                    // Synchronize audio position to Video
-                                    val currentSeconds = (playbackPosition / 1000f)
-                                    if (isPlaying) onTogglePlay() // pause background audio
-                                    isVideoMode = true
-                                    currentVideoPlaybackSeconds = currentSeconds
-                                    youTubePlayerRef?.loadVideo(track.youtubeVideoId, currentSeconds)
-                                }
-                            }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .clickable { isVideoMode = true }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Videocam,
-                            contentDescription = "Video Mode",
-                            tint = if (isVideoMode) Color.Black else TextSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Videocam,
+                                contentDescription = "Video Mode",
+                                tint = if (isVideoMode) Color.Black else TextSecondary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Video",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isVideoMode) Color.Black else TextSecondary
+                            )
+                        }
                     }
                 }
             } else {
@@ -746,112 +764,137 @@ fun PlayerTabContent(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Center Area: High-Res Album Art (Audio-Only) OR 16:9 YouTubePlayerView (Video Mode)
-        if (isVideoMode && track.youtubeVideoId != null) {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.Black),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(16.dp))
-                    .border(2.dp, AmberGold.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
-                    .testTag("youtube_video_frame")
-            ) {
-                AndroidView(
-                    factory = { context ->
-                        val ytpView = YouTubePlayerView(context).apply {
-                            enableAutomaticInitialization = false
-                            initialize(object : AbstractYouTubePlayerListener() {
-                                override fun onReady(youTubePlayer: YouTubePlayer) {
-                                    youTubePlayerRef = youTubePlayer
-                                    val startSec = (playbackPosition / 1000f)
-                                    youTubePlayer.loadVideo(track.youtubeVideoId, startSec)
-                                }
+        // Center Area: Dual Display (Video Mode 16:9 Frame OR Audio-Only High-Res Cover Art)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentAlignment = Alignment.Center
+        ) {
+            // YouTube Player View
+            if (track.source == TrackSource.YOUTUBE && track.youtubeVideoId != null) {
+                Box(
+                    modifier = if (isVideoMode) {
+                        Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .border(2.dp, AmberGold.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+                    } else {
+                        // In Audio-Only mode, shrink to 1dp so audio continues playing without interruption
+                        Modifier.size(1.dp)
+                    }
+                ) {
+                    AndroidView(
+                        factory = { context ->
+                            YouTubePlayerView(context).apply {
+                                enableAutomaticInitialization = false
+                                initialize(object : AbstractYouTubePlayerListener() {
+                                    override fun onReady(player: YouTubePlayer) {
+                                        activeYouTubePlayer = player
+                                        onYouTubePlayerReady(player)
+                                        track.youtubeVideoId?.let {
+                                            lastLoadedVideoId = it
+                                            player.loadVideo(it, 0f)
+                                        }
+                                    }
 
-                                override fun onCurrentSecond(youTubePlayer: YouTubePlayer, second: Float) {
-                                    currentVideoPlaybackSeconds = second
-                                }
-                            })
-                        }
-                        lifecycleOwner.lifecycle.addObserver(ytpView)
-                        ytpView
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
+                                    override fun onCurrentSecond(player: YouTubePlayer, second: Float) {
+                                        ytCurrentSecond = second
+                                    }
+
+                                    override fun onVideoDuration(player: YouTubePlayer, duration: Float) {
+                                        if (duration > 0f) {
+                                            ytDurationSecond = duration
+                                        }
+                                    }
+
+                                    override fun onStateChange(
+                                        player: YouTubePlayer,
+                                        state: PlayerConstants.PlayerState
+                                    ) {
+                                        val playing = (state == PlayerConstants.PlayerState.PLAYING)
+                                        isYtPlaying = playing
+                                        onYouTubeStateChanged(playing)
+                                    }
+                                })
+                            }
+                        },
+                        update = { ytpView ->
+                            if (lastLoadedVideoId != track.youtubeVideoId && track.youtubeVideoId != null) {
+                                lastLoadedVideoId = track.youtubeVideoId
+                                activeYouTubePlayer?.loadVideo(track.youtubeVideoId, 0f)
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
-        } else {
-            // Audio-Only Mode: High-Res Cover Art / Vinyl Disc
-            Box(
-                modifier = Modifier
-                    .size(230.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            listOf(
-                                Color(track.coverGradientStart),
-                                Color(track.coverGradientEnd),
-                                HiFiSurface
+
+            // Audio-Only Mode Artwork (Visible when NOT in Video Mode)
+            if (!isVideoMode) {
+                Box(
+                    modifier = Modifier
+                        .size(240.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.radialGradient(
+                                listOf(
+                                    Color(track.coverGradientStart),
+                                    Color(track.coverGradientEnd),
+                                    HiFiSurface
+                                )
                             )
                         )
-                    )
-                    .border(4.dp, Brush.sweepGradient(listOf(AmberGold, NeonCyan, NeonMagenta, AmberGold)), CircleShape)
-                    .padding(10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                if (!track.thumbnailUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current)
-                            .data(track.thumbnailUrl)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = track.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(CircleShape)
-                    )
-                } else {
-                    // Spinning Vinyl Disc
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .rotate(if (isPlaying) rotation else 0f)
-                            .clip(CircleShape)
-                            .background(Color(0xFF0F111A))
-                            .border(2.dp, Color(0xFF282C40), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
+                        .border(4.dp, Brush.sweepGradient(listOf(AmberGold, NeonCyan, NeonMagenta, AmberGold)), CircleShape)
+                        .padding(10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (!track.thumbnailUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(LocalContext.current)
+                                .data(track.thumbnailUrl)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = track.title,
+                            contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .size(160.dp)
-                                .border(1.dp, Color(0xFF1E2235), CircleShape)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(110.dp)
-                                .border(1.dp, Color(0xFF1E2235), CircleShape)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(70.dp)
+                                .fillMaxSize()
                                 .clip(CircleShape)
-                                .background(Brush.linearGradient(listOf(Color(track.coverGradientStart), Color(track.coverGradientEnd)))),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .rotate(if (currentPlaying) rotation else 0f)
+                                .clip(CircleShape)
+                                .background(Color(0xFF0F111A))
+                                .border(2.dp, Color(0xFF282C40), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Headphones,
-                                contentDescription = "Playing",
-                                tint = TextPrimary,
-                                modifier = Modifier.size(32.dp)
-                            )
+                            Box(modifier = Modifier.size(160.dp).border(1.dp, Color(0xFF1E2235), CircleShape))
+                            Box(modifier = Modifier.size(110.dp).border(1.dp, Color(0xFF1E2235), CircleShape))
+                            Box(
+                                modifier = Modifier
+                                    .size(70.dp)
+                                    .clip(CircleShape)
+                                    .background(Brush.linearGradient(listOf(Color(track.coverGradientStart), Color(track.coverGradientEnd)))),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Headphones,
+                                    contentDescription = "Playing",
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         // Track Information
         Column(
@@ -884,34 +927,42 @@ fun PlayerTabContent(
             )
         }
 
-        // Golden Audio Waveform Visualizer (Audio-Only Mode requirement)
+        // Golden Audio Waveform Visualizer
         GoldenAudioVisualizer(
-            isPlaying = isPlaying,
+            isPlaying = currentPlaying,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(46.dp)
+                .height(44.dp)
                 .padding(vertical = 4.dp)
         )
 
         // Progress Slider
         Column(modifier = Modifier.fillMaxWidth()) {
-            val safeDuration = if (duration > 0L) duration else 210_000L
-            val sliderValue = (playbackPosition.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+            val isYt = track.source == TrackSource.YOUTUBE
+            val curPosMs = if (isYt) (ytCurrentSecond * 1000f).toLong() else playbackPosition
+            val totalDurMs = if (isYt) {
+                if (ytDurationSecond > 0f) (ytDurationSecond * 1000f).toLong() else 210_000L
+            } else {
+                if (duration > 0L) duration else 210_000L
+            }
+
+            val sliderRatio = (curPosMs.toFloat() / totalDurMs.toFloat()).coerceIn(0f, 1f)
             var isUserSeeking by remember { mutableStateOf(false) }
-            var seekPositionRatio by remember { mutableFloatStateOf(0f) }
+            var seekRatio by remember { mutableFloatStateOf(0f) }
 
             Slider(
-                value = if (isUserSeeking) seekPositionRatio else sliderValue,
+                value = if (isUserSeeking) seekRatio else sliderRatio,
                 onValueChange = {
                     isUserSeeking = true
-                    seekPositionRatio = it
+                    seekRatio = it
                 },
                 onValueChangeFinished = {
                     isUserSeeking = false
-                    val targetMs = (seekPositionRatio * safeDuration).toLong()
-                    onSeek(targetMs)
-                    if (isVideoMode) {
-                        youTubePlayerRef?.seekTo(targetMs / 1000f)
+                    val targetMs = (seekRatio * totalDurMs).toLong()
+                    if (isYt) {
+                        activeYouTubePlayer?.seekTo(targetMs / 1000f)
+                    } else {
+                        onSeek(targetMs)
                     }
                 },
                 colors = SliderDefaults.colors(
@@ -928,8 +979,8 @@ fun PlayerTabContent(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(text = formatMs(playbackPosition), fontSize = 11.sp, color = TextSecondary)
-                Text(text = formatMs(safeDuration), fontSize = 11.sp, color = TextSecondary)
+                Text(text = formatMs(curPosMs), fontSize = 11.sp, color = TextSecondary)
+                Text(text = formatMs(totalDurMs), fontSize = 11.sp, color = TextSecondary)
             }
         }
 
@@ -968,28 +1019,28 @@ fun PlayerTabContent(
                 )
             }
 
-            // Big Play/Pause FAB with glowing Gold & Cyan gradient
             Box(
                 modifier = Modifier
                     .size(68.dp)
                     .clip(CircleShape)
                     .background(Brush.linearGradient(listOf(AmberGold, NeonCyan)))
                     .clickable {
-                        if (isVideoMode) {
-                            if (isPlaying) {
-                                youTubePlayerRef?.pause()
+                        if (track.source == TrackSource.YOUTUBE) {
+                            if (isYtPlaying) {
+                                activeYouTubePlayer?.pause()
                             } else {
-                                youTubePlayerRef?.play()
+                                activeYouTubePlayer?.play()
                             }
+                        } else {
+                            onTogglePlay()
                         }
-                        onTogglePlay()
                     }
                     .testTag("play_pause_button"),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = if (isPlaying) "Pause" else "Play",
+                    imageVector = if (currentPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    contentDescription = if (currentPlaying) "Pause" else "Play",
                     tint = Color.Black,
                     modifier = Modifier.size(36.dp)
                 )
@@ -1067,9 +1118,6 @@ fun PlayerTabContent(
     }
 }
 
-/**
- * Animated Golden Frequency Waveform Visualizer
- */
 @Composable
 fun GoldenAudioVisualizer(
     isPlaying: Boolean,
@@ -1117,9 +1165,6 @@ fun GoldenAudioVisualizer(
     }
 }
 
-/**
- * DSP Studio & Hardware Equalizer Screen
- */
 @Composable
 fun DspStudioTabContent(
     dspState: DspState,
@@ -1287,7 +1332,6 @@ fun DspStudioTabContent(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    // Deep Bass Boost
                     Column {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1316,7 +1360,6 @@ fun DspStudioTabContent(
                         )
                     }
 
-                    // 3D Spatializer
                     Column {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1345,7 +1388,6 @@ fun DspStudioTabContent(
                         )
                     }
 
-                    // Loudness Enhancer Preamp
                     Column {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1380,11 +1422,12 @@ fun DspStudioTabContent(
 }
 
 /**
- * Music Library & Local Audio Files Browser
+ * Tab Library:
+ * Purely displays Featured YouTube Music and Device Local Music (No sound library)
  */
 @Composable
 fun LibraryTabContent(
-    curatedTracks: List<MusicTrack>,
+    featuredYouTubeTracks: List<MusicTrack>,
     localTracks: List<MusicTrack>,
     currentTrack: MusicTrack?,
     isPlaying: Boolean,
@@ -1396,34 +1439,34 @@ fun LibraryTabContent(
         modifier = modifier
             .fillMaxSize()
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
             Text(
-                text = "Curated Hi-Res Audio Streams",
+                text = "Featured YouTube Music",
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
                 color = TextPrimary
             )
             Text(
-                text = "Direct streaming lossless audiophile demo audio files",
+                text = "Trending YouTube Music streams in high fidelity",
                 fontSize = 12.sp,
                 color = TextSecondary
             )
         }
 
-        items(curatedTracks) { track ->
+        items(featuredYouTubeTracks) { track ->
             val isCurrent = currentTrack?.id == track.id
             TrackListItem(
                 track = track,
                 isCurrent = isCurrent,
                 isPlaying = isCurrent && isPlaying,
-                onTap = { onSelectTrack(track, curatedTracks) }
+                onTap = { onSelectTrack(track, featuredYouTubeTracks) }
             )
         }
 
         item {
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1437,7 +1480,7 @@ fun LibraryTabContent(
                         color = TextPrimary
                     )
                     Text(
-                        text = "${localTracks.size} local tracks detected",
+                        text = "${localTracks.size} local tracks on device",
                         fontSize = 12.sp,
                         color = TextSecondary
                     )
@@ -1518,7 +1561,7 @@ fun TrackListItem(
         ) {
             Box(
                 modifier = Modifier
-                    .size(46.dp)
+                    .size(48.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(Brush.linearGradient(listOf(Color(track.coverGradientStart), Color(track.coverGradientEnd)))),
                 contentAlignment = Alignment.Center
@@ -1581,9 +1624,6 @@ fun TrackListItem(
     }
 }
 
-/**
- * Bottom Mini Player Bar
- */
 @Composable
 fun MiniPlayerBar(
     track: MusicTrack,
@@ -1755,8 +1795,8 @@ fun queryLocalMusic(context: Context): List<MusicTrack> {
                         durationMs = duration,
                         mediaUri = contentUri.toString(),
                         source = TrackSource.LOCAL,
-                        audioFormat = "Local Audio Master",
-                        bitRate = "Lossless File",
+                        audioFormat = "Local Lossless Master",
+                        bitRate = "Local File",
                         coverGradientStart = 0xFF4FACFE,
                         coverGradientEnd = 0xFF00F2FE
                     )
