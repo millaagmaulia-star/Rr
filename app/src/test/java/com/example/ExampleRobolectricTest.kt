@@ -5,11 +5,12 @@ import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class ExampleRobolectricTest {
 
   @Test
@@ -26,5 +27,11 @@ class ExampleRobolectricTest {
     val hifiPreset = presets.find { it.name == "Hi-Fi Studio" }
     assertEquals(true, hifiPreset != null)
     assertEquals(true, MusicLibrary.SAMPLE_STREAM_TRACKS.isNotEmpty())
+  }
+
+  @Test
+  fun `test launch MainActivity without crash`() {
+    val controller = Robolectric.buildActivity(MainActivity::class.java)
+    controller.create().start().resume().visible()
   }
 }
